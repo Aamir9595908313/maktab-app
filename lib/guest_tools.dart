@@ -119,9 +119,17 @@ class _QiblaScreenState extends State<QiblaScreen> {
     }
 
     try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      ).timeout(const Duration(seconds: 20));
+      // City-level accuracy is plenty for the Qibla bearing, so reuse the
+      // phone's last known position (instant) and only wait for a fresh GPS
+      // fix when there is none.
+      Position? last;
+      try {
+        last = await Geolocator.getLastKnownPosition();
+      } catch (_) {}
+      final pos = last ??
+          await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+          ).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       setState(() {
         lat = pos.latitude;
@@ -1061,7 +1069,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
   // message naming the place the times now belong to.
   Future<void> _updateToCurrentLocation() async {
     final messenger = ScaffoldMessenger.of(context);
-    await _init();
+    await _init(fresh: true);
     if (!mounted || status != _PrayerStatus.ready) return;
     // The place name resolves in the background just after the times show.
     for (var i = 0; i < 20 && placeLoading; i++) {
@@ -1073,14 +1081,60 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
     ));
   }
 
-  Future<void> _init() async {
-    setState(() {
-      status = _PrayerStatus.loading;
-      placeName = null;
-    });
+  static const String _prayerCacheKey = 'prayer_cache_v1';
+
+  String _todayKey() {
+    final d = DateTime.now();
+    return '${d.year}-${d.month}-${d.day}';
+  }
+
+  // Remembers today's times (and where they are for) so the screen can open
+  // instantly next time instead of waiting for GPS and the network.
+  Future<void> _savePrayerCache() async {
+    try {
+      if (lat == null || lng == null || timings.isEmpty) return;
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_prayerCacheKey, jsonEncode({'day': _todayKey(), 'lat': lat, 'lng': lng, 'timings': timings, 'place': placeName}));
+    } catch (_) {}
+  }
+
+  // True when today's saved times were found and are now showing.
+  Future<bool> _showCachedPrayerTimes() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString(_prayerCacheKey);
+      if (raw == null) return false;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      if (j['day'] != _todayKey() || !mounted) return false;
+      final t = (j['timings'] as Map).map((k, v) => MapEntry(k.toString(), v.toString()));
+      if (t.isEmpty) return false;
+      setState(() {
+        lat = (j['lat'] as num).toDouble();
+        lng = (j['lng'] as num).toDouble();
+        timings = t;
+        placeName = j['place'] as String?;
+        status = _PrayerStatus.ready;
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // [fresh] = true forces a live GPS reading (the "update to current
+  // location" button). Otherwise today's saved times show immediately and
+  // the refresh below happens quietly behind them.
+  Future<void> _init({bool fresh = false}) async {
+    final shownCached = fresh ? false : await _showCachedPrayerTimes();
+    if (!shownCached) {
+      setState(() {
+        status = _PrayerStatus.loading;
+        placeName = null;
+      });
+    }
     final serviceOn = await Geolocator.isLocationServiceEnabled();
     if (!serviceOn) {
-      setState(() => status = _PrayerStatus.noService);
+      if (!shownCached) setState(() => status = _PrayerStatus.noService);
       return;
     }
     var perm = await Geolocator.checkPermission();
@@ -1088,13 +1142,23 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       perm = await Geolocator.requestPermission();
     }
     if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-      setState(() => status = _PrayerStatus.permissionDenied);
+      if (!shownCached) setState(() => status = _PrayerStatus.permissionDenied);
       return;
     }
     try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
-      ).timeout(const Duration(seconds: 15));
+      // Reuse a recent last known position (instant) unless a live reading
+      // was asked for; a city-level position is enough for prayer times.
+      Position? last;
+      if (!fresh) {
+        try {
+          last = await Geolocator.getLastKnownPosition();
+          if (last != null && DateTime.now().difference(last.timestamp).inHours > 12) last = null;
+        } catch (_) {}
+      }
+      final pos = last ??
+          await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+          ).timeout(const Duration(seconds: 15));
       // method=1: University of Islamic Sciences, Karachi - the convention
       // most madaris in India/Pakistan already follow for Fajr/Isha angles.
       // school=1: Hanafi, so Asr is calculated at the later (shadow = 2x
@@ -1112,6 +1176,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
         if (timings['Maghrib'] != null) timings['Maghrib'] = addMinutesToHhmm(timings['Maghrib']!, kMaghribOffsetMinutes);
         status = _PrayerStatus.ready;
       });
+      unawaited(_savePrayerCache());
       // Best-effort, non-blocking: the place name and any scheduled
       // reminders should never hold up showing the prayer times themselves.
       // Reminders are scheduled only after the place name resolves, so each
@@ -1119,6 +1184,7 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       // If the name can't be found, they are still scheduled, just without it.
       unawaited(() async {
         await _reverseGeocode(pos.latitude, pos.longitude);
+        unawaited(_savePrayerCache());
         if (notifEnabled) {
           try {
             await PrayerNotificationService.scheduleUpcoming(latitude: pos.latitude, longitude: pos.longitude, placeName: placeName);
@@ -1128,7 +1194,8 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
       }());
     } catch (_) {
       if (!mounted) return;
-      setState(() => status = _PrayerStatus.networkError);
+      // Keep showing today's saved times if a quiet refresh fails.
+      if (!shownCached) setState(() => status = _PrayerStatus.networkError);
     }
   }
 

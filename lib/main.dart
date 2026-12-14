@@ -61,13 +61,17 @@ void main() {
 Future<void> _connectSupabase() async {
   await Supabase.initialize(url: SupabaseConfig.url, anonKey: SupabaseConfig.anonKey).timeout(const Duration(seconds: 12));
   // Real phone-OTP login (Firebase). No-op if this build has no Firebase config.
-  await FirebasePhoneLogin.init();
+  // Started now but run alongside the session restore below, so the two no
+  // longer wait on each other; awaited before the splash ends so the login
+  // screen always finds it ready.
+  final firebaseReady = FirebasePhoneLogin.init();
   // Warm the Calendar's shared data (Hijri adjustment + Islamic events) in
   // the background so the Calendar screen opens already correct.
   unawaited(prefetchIslamicCalendarData());
   // Stay signed in like WhatsApp: Supabase keeps the session on the phone,
   // so rebuild the account from it instead of asking for an OTP again.
   await _restoreSession();
+  await firebaseReady;
 }
 
 Map<String, dynamic> _accToJson(Account a) => {
@@ -184,7 +188,16 @@ String _mapDbRole(String dbRole) {
 // trigger creates it - but a network hiccup right after sign-up could
 // beat it, so the caller retries a couple of times before giving up).
 Future<Account?> loadSupabaseProfile(String uid) async {
-  final profile = await sb.from('user_profiles').select().eq('id', uid).maybeSingle();
+  // The four lookups below are independent of each other, so they run at
+  // the same time (one network round trip instead of four in a row) - this
+  // is the main part of the wait right after the OTP is accepted.
+  final fetched = await Future.wait<Object?>([
+    sb.from('user_profiles').select().eq('id', uid).maybeSingle(),
+    sb.from('user_madrasa_scope').select('madrasas(name)').eq('user_id', uid),
+    sb.from('user_extra_permissions').select('screen_key').eq('user_id', uid),
+    sb.from('teacher_class_assignments').select('madrasas(name), classes(class_no)').eq('teacher_id', uid).order('madrasa_id'),
+  ]);
+  final profile = fetched[0] as Map<String, dynamic>?;
   if (profile == null) return null;
 
   String roleName = '';
@@ -193,14 +206,14 @@ Future<Account?> loadSupabaseProfile(String uid) async {
     roleName = (roleRow?['name'] as String?) ?? '';
   }
 
-  final scopeRows = await sb.from('user_madrasa_scope').select('madrasas(name)').eq('user_id', uid);
+  final scopeRows = fetched[1];
   final branches = [for (final r in (scopeRows as List)) ((r['madrasas'] as Map?)?['name'] as String?) ?? ''].where((n) => n.isNotEmpty).toList();
 
   // Extra screen permissions granted on top of this account's base role
   // (public.user_extra_permissions) - additive, independent of base_role,
   // so a Teacher/Admin/etc. can also be handed one more screen without
   // their primary role ever being touched.
-  final extraPermRows = await sb.from('user_extra_permissions').select('screen_key').eq('user_id', uid);
+  final extraPermRows = fetched[2];
   final extraPerms = <String>{for (final r in (extraPermRows as List)) (r['screen_key'] as String?) ?? ''}..removeWhere((x) => x.isEmpty);
 
   // Ordered (this join table has no created_at to order by, so madrasa_id
@@ -212,7 +225,7 @@ Future<Account?> loadSupabaseProfile(String uid) async {
   // students and see "0" where they expected their usual one. Ordering
   // makes it the same Maktab every time, even if not always "the first
   // one assigned".
-  final tcaRows = await sb.from('teacher_class_assignments').select('madrasas(name), classes(class_no)').eq('teacher_id', uid).order('madrasa_id');
+  final tcaRows = fetched[3];
   final teachMadrasas = <String>{for (final r in (tcaRows as List)) ((r['madrasas'] as Map?)?['name'] as String?) ?? ''}..removeWhere((n) => n.isEmpty);
   // Real (Maktab, class) pairs this teacher is actually assigned to, for
   // the My Day screen - see ClassAssignment/myDay() in state.dart.
