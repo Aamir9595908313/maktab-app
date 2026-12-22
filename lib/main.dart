@@ -506,7 +506,7 @@ Future<void> loadAttendance() async {
   }
   st.setTodayAttendanceFromDb(today);
 
-  final historyRows = await sb.from('student_attendance').select('student_id, attendance_date').eq('status', 'absent').eq('is_draft', false);
+  final historyRows = await fetchAllRows('student_attendance', 'id, student_id, attendance_date', filter: (q) => q.eq('status', 'absent').eq('is_draft', false));
   final history = <int, List<String>>{};
   for (final r in (historyRows as List)) {
     final s = idByDbId[r['student_id'] as String?];
@@ -1572,11 +1572,29 @@ Future<String?> decideCourseCompletionRemote(Student s, CourseEnrollment e, bool
   }
 }, (m) => m);
 
+// The backend returns at most 1000 rows per request, silently. Progress and
+// attendance tables are far bigger than that, so anything that must see ALL
+// rows is read page by page here (ordered by id so pages never overlap).
+Future<List<Map<String, dynamic>>> fetchAllRows(String table, String columns, {Object Function(dynamic q)? filter}) async {
+  final out = <Map<String, dynamic>>[];
+  const page = 1000;
+  var from = 0;
+  while (true) {
+    dynamic q = sb.from(table).select(columns);
+    if (filter != null) q = filter(q);
+    final chunk = await q.order('id').range(from, from + page - 1) as List;
+    out.addAll(chunk.cast<Map<String, dynamic>>());
+    if (chunk.length < page) break;
+    from += page;
+  }
+  return out;
+}
+
 Future<void> loadSyllabusProgress() async {
   final idByDbId = {for (final s in st.students) if (s.dbId != null) s.dbId!: s};
   if (idByDbId.isEmpty) return;
   try {
-    final rows = await sb.from('syllabus_progress').select('student_id, page_no, chapter_id, completed_on, grade');
+    final rows = await fetchAllRows('syllabus_progress', 'id, student_id, page_no, chapter_id, completed_on, grade');
     final byStudent = <int, List<Map<String, dynamic>>>{};
     for (final r in (rows as List)) {
       final s = idByDbId[r['student_id'] as String?];
@@ -3121,7 +3139,7 @@ Future<void> loadBookProgress() async {
   final bookByDbId = {for (final cd in st.classDefs.values) for (final b in cd.books) if (b.dbId != null) b.dbId!: b};
   if (bookByDbId.isEmpty) return;
   try {
-    final rows = await sb.from('book_progress').select('student_id, book_id, page_no, completed_on, grade');
+    final rows = await fetchAllRows('book_progress', 'id, student_id, book_id, page_no, completed_on, grade');
     final byStudent = <int, List<Map<String, dynamic>>>{};
     for (final r in (rows as List)) {
       final s = studentByDbId[r['student_id'] as String?];
