@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'inbox.dart';
 import 'save_guard.dart';
 import 'package:flutter/services.dart';
+import 'package:in_app_update/in_app_update.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:file_picker/file_picker.dart';
@@ -56,6 +57,22 @@ void main() {
   // small splash while connecting, with a hard timeout and a Retry screen
   // if it fails.
   runApp(const MaktabApp());
+  // Google Play 'please update' prompt: when a newer version is live on
+  // Play, show Play's own full-screen update screen (the user must update
+  // to carry on, like other apps). Never awaited and fully guarded - it does
+  // nothing when installed outside Play, offline, or on a debug build.
+  unawaited(_promptForPlayUpdate());
+}
+
+Future<void> _promptForPlayUpdate() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    final info = await InAppUpdate.checkForUpdate().timeout(const Duration(seconds: 10));
+    if (info.updateAvailability == UpdateAvailability.updateAvailable && info.immediateUpdateAllowed) {
+      await InAppUpdate.performImmediateUpdate();
+    }
+  } catch (_) {}
 }
 
 Future<void> _connectSupabase() async {
