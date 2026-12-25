@@ -6997,6 +6997,31 @@ class _StudentAttendanceMarkState extends State<StudentAttendanceMark> {
       for (final b in kBatches)
         if (keys.any((k) => k.startsWith('$b||'))) ...[
           () {
+            // Friday is the Maktab's weekly off day: no attendance is taken,
+            // so show a clear notice instead of the Present/Absent lists
+            // (the server refuses Friday submissions too).
+            if (pd(_selectedDate).weekday == DateTime.friday) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  h('$b batch'),
+                  const Card(
+                    color: Color(0xFFFFF3CF),
+                    child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Weekly off: Friday', style: TextStyle(fontWeight: FontWeight.bold)),
+                        SizedBox(height: 6),
+                        Text(
+                          'Friday is the Maktab weekly off day. Attendance is not taken and it does not count against any student.',
+                          style: TextStyle(fontSize: 12, color: Colors.black54),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ]),
+              );
+            }
             final blocking = st.blockingEventFor(st.teacherMadrasa, _selectedDate, b);
             if (blocking != null) {
               return Padding(
