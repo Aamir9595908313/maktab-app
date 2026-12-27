@@ -1597,10 +1597,22 @@ Future<List<Map<String, dynamic>>> fetchAllRows(String table, String columns, {O
   const page = 1000;
   var from = 0;
   while (true) {
-    dynamic q = sb.from(table).select(columns);
-    if (filter != null) q = filter(q);
-    final chunk = await q.order('id').range(from, from + page - 1) as List;
-    out.addAll(chunk.cast<Map<String, dynamic>>());
+    // One slow/failed page (a momentary server hiccup) used to abort the whole
+    // load silently and leave every student looking untouched (grey pages,
+    // "Para 30 Page 1"). Retry each page a few times before giving up.
+    List? chunk;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      try {
+        dynamic q = sb.from(table).select(columns);
+        if (filter != null) q = filter(q);
+        chunk = await q.order('id').range(from, from + page - 1) as List;
+        break;
+      } catch (_) {
+        if (attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: 1 + attempt * 2));
+      }
+    }
+    out.addAll(chunk!.cast<Map<String, dynamic>>());
     if (chunk.length < page) break;
     from += page;
   }
