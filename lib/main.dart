@@ -3646,7 +3646,7 @@ Widget menuTile(String label, {IconData? icon, VoidCallback? onTap, int? badge})
           constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
           alignment: Alignment.center,
           decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(10)),
-          child: Text(badge > 99 ? '99+' : '$badge', style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.bold)),
+          child: Text(badge > 999 ? '999+' : '$badge', style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.bold)),
         ),
       ),
     ],
