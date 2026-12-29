@@ -139,6 +139,11 @@ class ClassBook {
   ClassBook(this.id, this.name, {this.description = '', this.totalPages = 0, this.sequenceOrder = 0, this.active = true, this.dbId});
 }
 
+// Display name of a Para. Para number 31 is the extra "Para 30 Revision"
+// section taught after Para 29 in the Hafeezi Qur'an course (same 22 pages
+// as Para 30, listed last); every other number is shown as "Para N".
+String paraName(int n) => n == 31 ? 'Para 30 Revision' : 'Para $n';
+
 // One Para (section) of a Para-wise book - public.class_paras.
 class ParaDef {
   final int paraNo;
@@ -987,7 +992,7 @@ class AppState extends ChangeNotifier {
 
   // Classes 1-3 are book/page based; Class 4 is chapter based (Deeniyat)
   final Map<int, ClassDef> classDefs = {
-    1: ClassDef(1, 'Class 1 - Noorani Qaeda', pageBased: true, bookName: 'Noorani Qaeda', totalPages: 32),
+    1: ClassDef(1, 'Class 1 - Noorani Qaeda', pageBased: true, bookName: 'Noorani Qaeda', totalPages: 56),
     2: ClassDef(2, "Class 2 - Muallimul Qur'an Qaeda", pageBased: true, bookName: "Muallimul Qur'an Qaeda", totalPages: 40),
     3: ClassDef(3, "Class 3 - Hafeezi Qur'an", pageBased: true, bookName: "Hafeezi Qur'an", totalPages: 40),
     4: ClassDef(4, 'Class 4 - Deeniyat', pageBased: false),
@@ -1421,7 +1426,7 @@ class AppState extends ChangeNotifier {
       label = 'All pages complete';
     } else {
       final pos = paraPosition(cd, cur);
-      label = pos != null ? 'Para ${pos.paraNo}, Page ${pos.pageInPara} of ${pos.paraPageCount}' : 'Page $cur of ${cd.totalPages}';
+      label = pos != null ? '${paraName(pos.paraNo)}, Page ${pos.pageInPara} of ${pos.paraPageCount}' : 'Page $cur of ${cd.totalPages}';
     }
     return Prog(n, cd.totalPages, behind, label: label);
   }

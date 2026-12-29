@@ -5338,7 +5338,7 @@ class SyllabusBody extends StatelessWidget {
             Text('${s.name} - ${cd.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
             Text('Book: ${cd.bookName}', style: const TextStyle(color: Colors.black54, fontSize: 12.5)),
             if (s.curPara != null && s.curPage != null)
-              Text('Admitted at Para ${s.curPara}, Page ${s.curPage}', style: const TextStyle(color: Colors.black87, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              Text('Admitted at ${paraName(s.curPara!)}, Page ${s.curPage}', style: const TextStyle(color: Colors.black87, fontSize: 12.5, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
             LinearProgressIndicator(value: p.pct / 100),
             const SizedBox(height: 6),
@@ -5423,7 +5423,7 @@ class SyllabusBody extends StatelessWidget {
       if (start == null) continue;
       widgets.add(Padding(
         padding: const EdgeInsets.only(top: 10, bottom: 6),
-        child: Text('Para ${p.paraNo} (${p.pageCount} pages)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+        child: Text('${paraName(p.paraNo)} (${p.pageCount} pages)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
       ));
       widgets.add(_flatPageGrid(context, cd, cur, start, p.pageCount));
     }
@@ -6634,7 +6634,7 @@ class _StudentAttendanceMarkState extends State<StudentAttendanceMark> {
       if (cd.pageBased) {
         final cur = st.currentPageNo(s);
         final pos = cur == null ? null : st.paraPosition(cd, cur);
-        final label = cur == null ? '' : (pos != null ? 'Para ${pos.paraNo}, Page ${pos.pageInPara} of ${pos.paraPageCount}' : 'Page $cur of ${cd.totalPages}');
+        final label = cur == null ? '' : (pos != null ? '${paraName(pos.paraNo)}, Page ${pos.pageInPara} of ${pos.paraPageCount}' : 'Page $cur of ${cd.totalPages}');
         return cur == null
             ? const Text('All pages complete', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.green))
             : Row(children: [
@@ -7823,7 +7823,7 @@ class _StudentsViewState extends State<StudentsView> {
             child: DropdownButtonFormField<int>(
               value: admPara,
               decoration: const InputDecoration(labelText: 'Para No. *', border: OutlineInputBorder()),
-              items: [for (var i = 1; i <= 30; i++) DropdownMenuItem<int>(value: i, child: Text('Para $i'))],
+              items: [for (var i = 1; i <= 31; i++) DropdownMenuItem<int>(value: i, child: Text(paraName(i)))],
               onChanged: (v) => setState(() => admPara = v),
             ),
           ),
@@ -9826,7 +9826,7 @@ class StudentDetail extends StatelessWidget {
             grid([
               tile('Current status', s.status),
               tile('Class', cd.name),
-              if (s.curPara != null && s.curPage != null) tile('Para / Page', 'Para ${s.curPara}, Page ${s.curPage}'),
+              if (s.curPara != null && s.curPage != null) tile('Para / Page', '${paraName(s.curPara!)}, Page ${s.curPage}'),
               tile('Progress', p.label ?? '${p.n} of ${p.total} (${p.pct}%)'),
               tile('Pace', p.behind > 0 ? 'Behind ${p.behind}' : 'On pace', color: p.behind > 0 ? Colors.red : Colors.green),
               tile('Attendance', '${st.attPct(s)}%'),
@@ -10711,7 +10711,7 @@ class _MasterDataViewState extends State<MasterDataView> {
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final p in cd.paras)
               InputChip(
-                label: Text('Para ${p.paraNo}: ${p.pageCount}p'),
+                label: Text('${paraName(p.paraNo)}: ${p.pageCount}p'),
                 // Requirement 1: Hafizi Qur'an's (and every other core
                 // class's) Para are fixed - no add/edit/delete, so the chip
                 // becomes a plain non-interactive label once isCore.
