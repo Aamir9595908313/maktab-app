@@ -1,7 +1,7 @@
 name: maktab_app
 description: Maktab E Tajushshriah Madrasa Management App (demo build)
 publish_to: 'none'
-version: 1.0.3+17
+version: 1.0.4+18
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:
@@ -26,6 +26,8 @@ dependencies:
   firebase_auth: ^6.0.0
   firebase_messaging: ^16.0.0
   vibration: ^3.2.1
+  package_info_plus: ^8.0.0 # reads this build's version code for the server-side minimum-version check
+  url_launcher: ^6.3.0 # opens the Play Store page when an update is required
   in_app_update: ^4.2.3 # Play 'please update' prompt: full-screen update that must be accepted before using the app
   audioplayers: ^6.1.0
   flutter_windowmanager_plus: ^1.1.1 # FLAG_SECURE for the Dua'iya Kalimat viewer (blocks screenshots/recent-apps preview on Android)

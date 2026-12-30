@@ -8,6 +8,8 @@ import 'inbox.dart';
 import 'save_guard.dart';
 import 'package:flutter/services.dart';
 import 'package:in_app_update/in_app_update.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:file_picker/file_picker.dart';
@@ -57,22 +59,110 @@ void main() {
   // small splash while connecting, with a hard timeout and a Retry screen
   // if it fails.
   runApp(const MaktabApp());
-  // Google Play 'please update' prompt: when a newer version is live on
-  // Play, show Play's own full-screen update screen (the user must update
-  // to carry on, like other apps). Never awaited and fully guarded - it does
-  // nothing when installed outside Play, offline, or on a debug build.
-  unawaited(_promptForPlayUpdate());
+  // Forced-update check runs from MaktabApp once the server connection is up.
 }
 
-Future<void> _promptForPlayUpdate() async {
-  if (!Platform.isAndroid) return;
+// Forced update. True while this build is too old to carry on: the full-screen
+// "Update required" page then covers the whole app and cannot be dismissed.
+final ValueNotifier<bool> forceUpdateNeeded = ValueNotifier<bool>(false);
+bool _updateCheckRunning = false;
+const String _kPlayPackage = 'com.faizeraza.maktab_app';
+
+// Runs after start-up and every time the app comes back to the foreground.
+// Two independent triggers (either one forces the update):
+//  1. Google Play says a newer version exists -> Play's own full-screen
+//     in-app update (no need to leave the app); if the person backs out of it
+//     the blocking page below stays up.
+//  2. public.app_config key 'min_build' is higher than this build's version
+//     code -> lets the owner force an update at once, without waiting for
+//     Play's update flag, and also covers copies not installed from Play.
+// Every failure (offline, Play missing, table missing) is ignored so a check
+// problem can never lock anybody out of the app.
+Future<void> checkForcedUpdate() async {
+  if (!Platform.isAndroid || _updateCheckRunning) return;
+  _updateCheckRunning = true;
   try {
-    await Future<void>.delayed(const Duration(seconds: 2));
-    final info = await InAppUpdate.checkForUpdate().timeout(const Duration(seconds: 10));
-    if (info.updateAvailability == UpdateAvailability.updateAvailable && info.immediateUpdateAllowed) {
-      await InAppUpdate.performImmediateUpdate();
-    }
+    var must = false;
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final cur = int.tryParse(info.buildNumber) ?? 0;
+      final row = await sb.from('app_config').select('value').eq('key', 'min_build').maybeSingle().timeout(const Duration(seconds: 8));
+      final min = int.tryParse('${row?['value'] ?? ''}') ?? 0;
+      if (min > 0 && cur < min) must = true;
+    } catch (_) {}
+    try {
+      final u = await InAppUpdate.checkForUpdate().timeout(const Duration(seconds: 10));
+      if (u.updateAvailability == UpdateAvailability.updateAvailable) {
+        if (u.immediateUpdateAllowed) {
+          final r = await InAppUpdate.performImmediateUpdate();
+          if (r != AppUpdateResult.success) must = true;
+        } else {
+          must = true;
+        }
+      }
+    } catch (_) {}
+    forceUpdateNeeded.value = must;
+  } finally {
+    _updateCheckRunning = false;
+  }
+}
+
+Future<void> _openUpdate() async {
+  try {
+    final r = await InAppUpdate.performImmediateUpdate();
+    if (r == AppUpdateResult.success) return;
   } catch (_) {}
+  try {
+    final ok = await launchUrl(Uri.parse('market://details?id=$_kPlayPackage'), mode: LaunchMode.externalApplication);
+    if (ok) return;
+  } catch (_) {}
+  try {
+    await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$_kPlayPackage'), mode: LaunchMode.externalApplication);
+  } catch (_) {}
+}
+
+class _UpdateRequiredPage extends StatelessWidget {
+  const _UpdateRequiredPage();
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: Material(
+        color: const Color(0xFFF7F8F5),
+        child: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset('assets/logo.png', width: 120, height: 120),
+                  const SizedBox(height: 20),
+                  const Text('Update required', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Color(0xFF14401F))),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'A new version of the Maktab app is available. Please update to carry on.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.black87),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: 220,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: _openUpdate,
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14401F), foregroundColor: Colors.white),
+                      child: const Text('Update now', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> _connectSupabase() async {
@@ -3261,13 +3351,29 @@ class MaktabApp extends StatefulWidget {
   State<MaktabApp> createState() => _MaktabAppState();
 }
 
-class _MaktabAppState extends State<MaktabApp> {
+class _MaktabAppState extends State<MaktabApp> with WidgetsBindingObserver {
   late Future<void> _init;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _init = _connectSupabase();
+    // Once the server connection is up, check whether this build must update.
+    _init.then((_) => Future<void>.delayed(const Duration(seconds: 2), checkForcedUpdate)).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _init.then((_) => checkForcedUpdate()).catchError((_) {});
+    }
   }
 
   void _retry() => setState(() => _init = _connectSupabase());
@@ -3298,7 +3404,15 @@ class _MaktabAppState extends State<MaktabApp> {
         // are never hidden underneath it.
         child: ColoredBox(
           color: const Color(0xFFF7F8F5),
-          child: SaveOverlay(child: SafeArea(top: false, left: false, right: false, child: child ?? const SizedBox.shrink())),
+          child: Stack(
+            children: [
+              SaveOverlay(child: SafeArea(top: false, left: false, right: false, child: child ?? const SizedBox.shrink())),
+              ValueListenableBuilder<bool>(
+                valueListenable: forceUpdateNeeded,
+                builder: (_, needed, __) => needed ? const Positioned.fill(child: _UpdateRequiredPage()) : const SizedBox.shrink(),
+              ),
+            ],
+          ),
         ),
       ),
       // themeMode defaults to following the OS; without an explicit
